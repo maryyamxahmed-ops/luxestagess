@@ -33,8 +33,13 @@ h1{font:400 clamp(28px,4.2vw,44px)/1 'Pinyon Script',cursive;margin:0;color:var(
 .ghost{background:var(--ivory);border:1px solid #e2d3b6;border-radius:999px;padding:10px 18px;min-height:44px;font-weight:600;font-size:14px;color:var(--ink)}
 #view{position:relative;flex:1;margin:4px 14px 0;border-radius:min(28vw,220px) min(28vw,220px) 18px 18px;overflow:hidden;background:#e9dfcf;
 border:3px solid var(--gold);box-shadow:0 0 0 8px var(--ivory),0 0 0 9px #e2d3b6,0 24px 50px rgba(110,83,32,.22)}
-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-video.mirror{transform:scaleX(-1)}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:center}
+video.fill{object-fit:cover}
+.zoom{display:flex;align-items:center;justify-content:center;gap:10px;padding:14px 16px 0;flex-wrap:wrap}
+.zoom input[type=range]{-webkit-appearance:none;appearance:none;width:min(46vw,320px);height:6px;border-radius:3px;background:#e2d3b6;accent-color:var(--gold)}
+.zoom input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:var(--gold);border:3px solid var(--ivory);box-shadow:0 2px 6px rgba(110,83,32,.35)}
+.zbtn{width:44px;height:44px;border-radius:50%;background:var(--ivory);border:1px solid #e2d3b6;font-size:22px;font-weight:600;color:var(--gold);line-height:1}
+#zval{min-width:3.2em;text-align:center;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
 #mark{position:absolute;right:14px;bottom:14px;width:clamp(84px,16vw,150px);border-radius:50%;box-shadow:0 6px 20px rgba(0,0,0,.25);pointer-events:none}
 #count{position:absolute;inset:0;display:grid;place-items:center;font:600 min(38vw,240px)/1 Cinzel,serif;color:#fff;text-shadow:0 4px 30px rgba(92,68,25,.6);pointer-events:none}
 #count.pop{animation:pop .9s ease-out}
@@ -92,12 +97,19 @@ input[type=text]{font:16px Montserrat,sans-serif;padding:12px 14px;border-radius
     <button class="ghost" id="openSet">Settings</button>
   </header>
   <div id="view">
-    <video id="vid" playsinline autoplay muted class="mirror"></video>
+    <video id="vid" playsinline autoplay muted ></video>
     <img id="mark" class="lg" alt="">
     <div id="msg"><div><img class="lg" alt="Lux Stages"><br><button class="primary" id="start">Start the photo booth</button><p>Allow camera access when asked. Photos stay on this device until a guest shares them.</p></div></div>
     <div id="shotno"></div>
     <div id="count"></div>
     <div id="flash"></div>
+  </div>
+  <div class="zoom">
+    <div class="seg" id="fit" role="group" aria-label="View"><button data-v="fit" aria-pressed="true">Whole picture</button><button data-v="fill" aria-pressed="false">Fill screen</button></div>
+    <button class="zbtn" id="zout" aria-label="Zoom out">−</button>
+    <input type="range" id="zr" min="1" max="3" step="0.05" value="1" aria-label="Zoom">
+    <button class="zbtn" id="zin" aria-label="Zoom in">+</button>
+    <span id="zval">1.0×</span>
   </div>
   <div class="bar">
     <div class="seg" id="modes" role="group" aria-label="Mode">
@@ -157,7 +169,7 @@ async function startCam(){
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1440}},audio:false});
     vid.srcObject=stream;await vid.play();
-    vid.classList.toggle('mirror',facing==='user');
+    setupZoom();
     $('#msg').style.display='none';$('#shutter').disabled=false;
     try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   }catch(e){
@@ -184,9 +196,30 @@ async function countdown(n){
   for(let i=n;i>0;i--){c.textContent=i;c.classList.remove('pop');void c.offsetWidth;c.classList.add('pop');await wait(1000)}
   c.textContent='';
 }
+let zoom=1,hw=null,view=store.get('view','fit');
+function setupZoom(){
+  const t=stream.getVideoTracks()[0];let c={};try{c=t.getCapabilities?t.getCapabilities():{}}catch(e){}
+  hw=c.zoom&&c.zoom.max>c.zoom.min?c.zoom:null;
+  const zr=$('#zr');
+  if(hw){zr.min=hw.min;zr.max=Math.min(hw.max,hw.min*5);zr.step=hw.step||0.05;zoom=+(t.getSettings().zoom||hw.min)}
+  else{zr.min=1;zr.max=3;zr.step=0.05;zoom=1}
+  zr.value=zoom;setZoom(zoom);applyView();
+}
+function setZoom(z){
+  const zr=$('#zr');z=Math.min(+zr.max,Math.max(+zr.min,+z));zoom=z;zr.value=z;$('#zval').textContent=z.toFixed(1)+'×';
+  if(hw){try{stream.getVideoTracks()[0].applyConstraints({advanced:[{zoom:z}]})}catch(e){}}
+  const dz=hw?1:z,m=facing==='user'?-1:1;
+  vid.style.transform=`scale(${m*dz},${dz})`;
+}
+function applyView(){vid.classList.toggle('fill',view==='fill');press($('#fit'),'v',view)}
+$('#zr').oninput=e=>setZoom(e.target.value);
+$('#zin').onclick=()=>setZoom(zoom+0.25);
+$('#zout').onclick=()=>setZoom(zoom-0.25);
+$('#fit').onclick=e=>{const v=e.target.dataset.v;if(!v)return;view=v;store.set('view',v);applyView()};
+applyView();
 function grab(){
-  const w=vid.videoWidth,h=vid.videoHeight,o=document.createElement('canvas');o.width=w;o.height=h;
-  const x=o.getContext('2d');if(facing==='user'){x.translate(w,0);x.scale(-1,1)}x.drawImage(vid,0,0,w,h);
+  const vw=vid.videoWidth,vh=vid.videoHeight,dz=hw?1:zoom,w=Math.round(vw/dz),h=Math.round(vh/dz),o=document.createElement('canvas');o.width=w;o.height=h;
+  const x=o.getContext('2d');if(facing==='user'){x.translate(w,0);x.scale(-1,1)}x.drawImage(vid,(vw-w)/2,(vh-h)/2,w,h,0,0,w,h);
   const f=$('#flash');f.classList.remove('go');void f.offsetWidth;f.classList.add('go');return o;
 }
 function cover(img,dx,dy,dw,dh){
@@ -242,7 +275,7 @@ function compose(frames){
     const h=eventText(tx,ty-th/2,u*5.4,'left');
     socialRow(tx,ty-th/2+h+u*2.6,u*3.4,'left');
   }else{
-    const W=1000,u=W/100,pad=u*7,cw=W-pad*2,ch=Math.round(cw*.75),gap=u*3.5,L=u*34;
+    const W=1000,u=W/100,pad=u*7,cw=W-pad*2,ch=Math.round(cw*Math.min(1,Math.max(.6,frames[0].height/frames[0].width))),gap=u*3.5,L=u*34;
     const tH=(name?u*8:0)+(sub?u*4.5:0);
     const foot=u*4+L+u*2+tH+u*7+u*4;
     const H=Math.round(pad+ch*3+gap*2+foot);cv.width=W;cv.height=H;
